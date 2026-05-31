@@ -1,0 +1,117 @@
+# 1. KEAMANAN DASAR SERVER
+ServerSignature Off
+Options -Indexes
+Options +FollowSymLinks -MultiViews
+
+# AUTO TRAFFIC LOGGER — berjalan di setiap request PHP
+# LOKAL (Laragon): path absolut Windows
+# HOSTING (cPanel): ganti ke /home/client694/public_html/app/middlewares/traffic_auto_prepend.php
+
+
+# SECURITY HEADERS
+<IfModule mod_headers.c>
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set X-XSS-Protection "1; mode=block"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always unset X-Powered-By
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+</IfModule>
+
+# BLOKIR EKSEKUSI PHP DI FOLDER UPLOAD (Anti Webshell Upload)
+<FilesMatch "^.*\.(php|php5|php7|phtml|phar|cgi|pl|py|sh|rb|asp|aspx|jsp)$">
+    <If "%{REQUEST_URI} =~ m#/(assets/uploads|assets/proof|assets/images)/#i">
+        Order allow,deny
+        Deny from all
+    </If>
+</FilesMatch>
+
+# 2. PROTEKSI FILE SENSITIF (Mencegah akses ke .git, .env, .sql, dll)
+<FilesMatch "^(\.git|\.env|\.htaccess|composer\.json|config\.php|.*\.sql)$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+
+# 3. ENABLE REWRITE ENGINE
+RewriteEngine On
+
+# Blokir Bot / cURL di level Web Server (Layer 1)
+RewriteCond %{HTTP_USER_AGENT} ^curl [NC,OR]
+RewriteCond %{HTTP_USER_AGENT} ^wget [NC,OR]
+RewriteCond %{HTTP_USER_AGENT} ^postman [NC,OR]
+RewriteCond %{HTTP_USER_AGENT} ^python [NC]
+RewriteRule ^.* - [F,L]
+
+RewriteBase /
+
+# 4. TURN ON HTTPS
+RewriteCond %{HTTPS} off
+RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# 5. BLOCK SUSPICIOUS REQUEST METHODS
+RewriteCond %{REQUEST_METHOD} ^(TRACE|DELETE|TRACK|DEBUG) [NC]
+RewriteRule ^(.*)$ - [F,L]
+
+# 6. BLOCK TIMTHUMB & COMMON VULNERABLE SCRIPTS (Fixed Logic)
+RewriteCond %{REQUEST_URI} (timthumb\.php|phpthumb\.php|thumb\.php|thumbs\.php) [NC]
+RewriteRule ^(.*)$ - [F,L]
+
+# 7. FIREWALL: SQL INJECTION, RFI, XSS (Global Query String Protection)
+RewriteCond %{QUERY_STRING} [a-zA-Z0-9_]=(\.\.//?)+ [OR]
+RewriteCond %{QUERY_STRING} [a-zA-Z0-9_]=/([a-z0-9_.]//?)+ [NC,OR]
+RewriteCond %{QUERY_STRING} \=PHP[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} [NC,OR]
+RewriteCond %{QUERY_STRING} (\.\./|\.\.) [OR]
+RewriteCond %{QUERY_STRING} ftp\: [NC,OR]
+RewriteCond %{QUERY_STRING} \=\|w\| [NC,OR]
+RewriteCond %{QUERY_STRING} ^(.*)/self/(.*)$ [NC,OR]
+RewriteCond %{QUERY_STRING} ^(.*)cPath=http://(.*)$ [NC,OR]
+RewriteCond %{QUERY_STRING} (\<|%3C).*script.*(\>|%3E) [NC,OR]
+RewriteCond %{QUERY_STRING} (<|%3C)([^s]*s)+cript.*(>|%3E) [NC,OR]
+RewriteCond %{QUERY_STRING} (\<|%3C).*iframe.*(\>|%3E) [NC,OR]
+RewriteCond %{QUERY_STRING} (<|%3C)([^i]*i)+frame.*(>|%3E) [NC,OR]
+RewriteCond %{QUERY_STRING} base64_encode.*\(.*\) [NC,OR]
+RewriteCond %{QUERY_STRING} base64_(en|de)code[^(]*\([^)]*\) [NC,OR]
+RewriteCond %{QUERY_STRING} GLOBALS(=|\[|\%[0-9A-Z]{0,2}) [OR]
+RewriteCond %{QUERY_STRING} _REQUEST(=|\[|\%[0-9A-Z]{0,2}) [OR]
+RewriteCond %{QUERY_STRING} ^.*(\[|\]|\(|\)|<|>).* [NC,OR]
+RewriteCond %{QUERY_STRING} (NULL|OUTFILE|LOAD_FILE) [OR]
+RewriteCond %{QUERY_STRING} (\./|\../|\.../)+(motd|etc|bin) [NC,OR]
+RewriteCond %{QUERY_STRING} (localhost|loopback|127\.0\.0\.1) [NC,OR]
+RewriteCond %{QUERY_STRING} (<|>|'|%0A|%0D|%27|%3C|%3E|%00) [NC,OR]
+RewriteCond %{QUERY_STRING} concat[^\(]*\( [NC,OR]
+RewriteCond %{QUERY_STRING} union([^s]*s)+elect [NC,OR]
+RewriteCond %{QUERY_STRING} union([^a]*a)+ll([^s]*s)+elect [NC,OR]
+RewriteCond %{QUERY_STRING} (;|<|>|'|"|\)|%0A|%0D|%22|%27|%3C|%3E|%00).*(/\*|union|select|insert|drop|delete|update|cast|create|char|convert|alter|declare|order|script|set|md5|benchmark|encode) [NC,OR]
+RewriteCond %{QUERY_STRING} (sp_executesql) [NC]
+RewriteRule ^(.*)$ - [F,L]
+
+# 8. CUSTOM ROUTING RULES
+# Auth Routes
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^auth/register/(.*)$ auth/register.php?reff=$1 [L,QSA]
+
+# Pay Routes
+RewriteRule ^pay/([^/]+)$ user/pay.php?trxid=$1 [L,QSA]
+
+# 9. AUTO-APPEND .PHP EXTENSION
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME}.php -f
+RewriteRule ^(.*)$ $1.php [L]
+
+# 10. ERROR HANDLING
+ErrorDocument 403 /app/views/errors/error_page.php
+ErrorDocument 404 /app/views/errors/error_page.php
+ErrorDocument 500 /app/views/errors/error_page.php
+
+# # php -- BEGIN cPanel-generated handler
+# <IfModule mime_module>
+#   AddHandler application/x-httpd-alt-php80___lsphp .php .php8 .phtml
+# </IfModule>
+# # php -- END cPanel-generated handler
+
+# php -- BEGIN cPanel-generated handler, do not edit
+# Set the “ea-php82” package as the default “PHP” programming language.
+
+# php -- END cPanel-generated handler, do not edit
